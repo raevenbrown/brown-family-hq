@@ -196,6 +196,9 @@ details.fold[open]>summary{margin-bottom:16px}
 .gate .msg{font-size:14.5px;color:var(--muted);min-height:1.2em}
 .gate .msg.err{color:var(--bad)}
 .gate .alt{background:none;border:0;color:var(--gold);font-weight:700;font-size:14.5px;padding:6px}
+.slow{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:center;padding:calc(10px + env(safe-area-inset-top,0px)) 16px 10px;background:var(--ink);color:var(--bg);font-size:14.5px;font-weight:500}
+.slow[hidden]{display:none}
+.slow .btn{min-height:44px;background:var(--bg);color:var(--ink)}
 .toast{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:11px 18px;border-radius:10px;font-weight:700;font-size:14.5px;z-index:30;max-width:calc(100% - 32px)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -214,9 +217,11 @@ details.fold[open]>summary{margin-bottom:16px}
     <p class="msg" id="aMsg" aria-live="polite">Loading…</p>
     <button class="alt" id="aToggle" type="button" hidden>First time here? Create your password</button>
     <button class="alt" id="aForgot" type="button" hidden>Forgot password?</button>
+    <button class="btn primary" id="aRetry" type="button" hidden>Try again</button>
     <button class="btn" id="aOut" type="button" hidden>Use a different email</button>
   </div>
 </div>
+<div class="slow" id="slow" role="status" hidden><span id="slowMsg"></span><button class="btn" id="slowRetry" type="button">Try again</button></div>
 <header class="wrap mast">
   <div class="mark" role="img" aria-label="Brown family CRB monogram"></div>
   <div>
@@ -612,19 +617,27 @@ const CFG={url:'https://kvrwhzcgiddzylbctyqy.supabase.co',key:'eyJhbGciOiJIUzI1N
 const sb=window.supabase.createClient(CFG.url,CFG.key,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true,storageKey:'brown-hq-auth'}});
 const cache=new Map(),subs=[];let fireQ=false;
 const fire=()=>{if(fireQ)return;fireQ=true;requestAnimationFrame(()=>{fireQ=false;subs.forEach(f=>f())})};
+/* A copy of the lists kept on this device, so the app opens right away. It is read-only until the database answers. */
+const COPY='brown-hq-copy';let fresh=false,copyT;
+const writeCopy=()=>{clearTimeout(copyT);if(!fresh)return;try{localStorage.setItem(COPY,JSON.stringify({at:Date.now(),rows:[...cache]}))}catch(e){try{localStorage.removeItem(COPY)}catch(e2){}}};
+const keepCopy=()=>{clearTimeout(copyT);copyT=setTimeout(writeCopy,400)};
+const readCopy=()=>{try{const c=JSON.parse(localStorage.getItem(COPY));return c&&Array.isArray(c.rows)?c:null}catch(e){return null}};
+const dropCopy=()=>{clearTimeout(copyT);fresh=false;cache.clear();try{localStorage.removeItem(COPY)}catch(e){}};
+const useCopy=()=>{const c=readCopy();if(!c)return null;cache.clear();c.rows.forEach(([k,v])=>cache.set(k,v));fire();return c};
+const notYet=()=>{useCopy();setTimeout(()=>toast('Not connected yet, so that didn’t save. Try again in a moment.'),0)};
 const split=p=>{const i=p.lastIndexOf('/');return[p.slice(0,i),p.slice(i+1)]};
 const store={
  subDoc(p,cb){const f=()=>cb(cache.has(p)?cache.get(p):null);subs.push(f);f()},
  subCol(c,cb){const f=()=>{const o=[];cache.forEach((v,k)=>{const[col,id]=split(k);if(col===c)o.push(Object.assign({id},v))});cb(o)};subs.push(f);f()},
- async set(p,d){const[col,id]=split(p);cache.set(p,d);const{error}=await sb.from('docs').upsert({col,id,data:d,updated_at:new Date().toISOString()});if(error)throw error},
- async del(p){const[col,id]=split(p);cache.delete(p);const{error}=await sb.from('docs').delete().eq('col',col).eq('id',id);if(error)throw error}};
+ async set(p,d){const[col,id]=split(p);cache.set(p,d);const{error}=await sb.from('docs').upsert({col,id,data:d,updated_at:new Date().toISOString()});if(error)throw error;keepCopy()},
+ async del(p){const[col,id]=split(p);cache.delete(p);const{error}=await sb.from('docs').delete().eq('col',col).eq('id',id);if(error)throw error;keepCopy()}};
 async function loadAll(){const cut=new Date();cut.setDate(cut.getDate()-15);const rows=[];
  for(let i=0;;i+=1000){const{data,error}=await sb.from('docs').select('col,id,data').or('col.neq.checks,id.gte.'+dkey(cut)).order('col').order('id').range(i,i+999);if(error)throw error;rows.push(...(data||[]));if(!data||data.length<1000)break}
- cache.clear();rows.forEach(r=>cache.set(r.col+'/'+r.id,r.data));fire()}
+ cache.clear();rows.forEach(r=>cache.set(r.col+'/'+r.id,r.data));fresh=true;writeCopy();fire()}
 const chains={};
 const saveErr=e=>toast(e&&e.code==='42501'?'This account doesn’t have access yet.':'Couldn’t save. Check your connection and try again.');
-function save(p,d){const nx=(chains[p]||Promise.resolve()).catch(()=>{}).then(()=>store.set(p,d)).catch(saveErr);chains[p]=nx;return nx}
-function del(p){return (chains[p]||Promise.resolve()).catch(()=>{}).then(()=>store.del(p)).catch(()=>toast('Couldn’t remove that. Try again.'))}
+function save(p,d){if(!fresh){notYet();return Promise.resolve()}const nx=(chains[p]||Promise.resolve()).catch(()=>{}).then(()=>store.set(p,d)).catch(saveErr);chains[p]=nx;return nx}
+function del(p){if(!fresh){notYet();return Promise.resolve()}return (chains[p]||Promise.resolve()).catch(()=>{}).then(()=>store.del(p)).catch(()=>toast('Couldn’t remove that. Try again.'))}
 const strip=o=>{const c=Object.assign({},o);delete c.id;return c};
 
 /* ---------- money helpers ---------- */
@@ -997,7 +1010,9 @@ function renderStarter(){$('#starter').hidden=S.tasks.length>0||S.groc.length>0}
 $('#startBtn').addEventListener('click',()=>{$('#starter').hidden=true;Object.entries(STARTER).forEach(([p,d])=>{const[c,id]=p.split('/'),v=Object.assign({},d,c==='tasks'?{from:dkey(now())}:{});S[c].push(Object.assign({id},v));save(p,v)});renderFolders();toast('Starter lists added. Change anything you like.')});
 /* ---------- boot ---------- */
 head();renderAll();show(/^#(home|raeven|cam|gracyn|jaxson|meals|groceries|steps|money|ventures|jobs|goals|calendar)$/.test(location.hash)?location.hash.slice(1):'home');
+let subbed=false;
 function subscribe(){
+ if(subbed)return;subbed=true;
  store.subCol('income',l=>{S.income=l;renderAll()});
  store.subCol('bills',l=>{S.bills=l;renderAll()});
  store.subCol('paid',l=>{S.paid={};l.forEach(x=>{const c=strip(x);S.paid[x.id]=c});renderAll()});
@@ -1018,7 +1033,7 @@ function subscribe(){
 function setChip(live){const c=$('#sync');c.textContent=live?'Synced for both of you':'Saved to the family account';c.className='chip '+(live?'live':'local')}
 let rt=null;
 function startRealtime(){if(rt)return;rt=sb.channel('family-docs').on('postgres_changes',{event:'*',schema:'public',table:'docs'},pl=>{
-  if(pl.eventType==='DELETE'){const o=pl.old||{};if(o.col)cache.delete(o.col+'/'+o.id)}else{const n=pl.new;cache.set(n.col+'/'+n.id,n.data)}fire()}).subscribe(st=>setChip(st==='SUBSCRIBED'))}
+  if(pl.eventType==='DELETE'){const o=pl.old||{};if(o.col)cache.delete(o.col+'/'+o.id)}else{const n=pl.new;cache.set(n.col+'/'+n.id,n.data)}keepCopy();fire()}).subscribe(st=>setChip(st==='SUBSCRIBED'))}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&entered)loadAll().catch(()=>{})});
 setInterval(()=>{if(entered&&document.visibilityState==='visible')loadAll().catch(()=>{})},5*60*1000);
 
@@ -1031,19 +1046,30 @@ $('#memberForm').addEventListener('submit',async e=>{e.preventDefault();const em
  const{error}=await sb.from('members').insert({email:em});if(error&&error.code!=='23505'){toast('Couldn’t add that email. Try again.');return}$('#memberEmail').value='';toast(em+' can now sign in');loadMembers()});
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-unmember]');if(!b)return;if(!b.classList.contains('armed')){b.classList.add('armed');b.textContent='Remove?';setTimeout(()=>{if(b.isConnected){b.classList.remove('armed');b.textContent='×'}},3000);return}
  const{error}=await sb.from('members').delete().eq('email',b.dataset.unmember);if(error){toast('Couldn’t remove access.');return}toast('Access removed');loadMembers()});
-$('#signOut').addEventListener('click',async()=>{await sb.auth.signOut();location.reload()});
+const forget=async()=>{dropCopy();try{localStorage.removeItem('brown-hq-k')}catch(e){}try{await sb.auth.signOut({scope:'local'})}catch(e){}};
+$('#signOut').addEventListener('click',async()=>{await forget();location.replace(location.pathname)});
+/* Forms keep what was typed if someone submits before the app has connected. */
+document.addEventListener('submit',e=>{if(!fresh&&e.target.id!=='authForm'){e.preventDefault();e.stopImmediatePropagation();toast('Still connecting. Try that again in a moment.')}},true);
 
 /* ---------- sign-in gate ---------- */
 let entered=false,sessionUser=null,mode='in';
 const gate=$('#gate'),af=$('#authForm'),msg=(t,err)=>{const m=$('#aMsg');m.textContent=t||'';m.classList.toggle('err',!!err)};
-function showForm(){af.hidden=false;$('#aToggle').hidden=false;$('#aForgot').hidden=mode!=='in';$('#aOut').hidden=true;
+/* ---------- slow or unreachable database ---------- */
+let slowT=null,copyAt=0;
+const calm=()=>{clearTimeout(slowT);$('#slow').hidden=true;$('#aRetry').hidden=true};
+function slow(){clearTimeout(slowT);if(fresh||!af.hidden)return;
+ if(copyAt){const d=new Date(copyAt);$('#slowMsg').textContent='Can’t reach the family database right now. These are your saved lists from '+d.toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+'.';$('#slow').hidden=false;$('#sync').textContent='Saved lists · not connected'}
+ else{msg('The family database isn’t answering. Check your Wi-Fi, then try again.',true);$('#aRetry').hidden=false}}
+['#aRetry','#slowRetry'].forEach(q=>$(q).addEventListener('click',()=>location.reload()));
+const down=e=>!!e&&(e.name==='AuthRetryableFetchError'||!e.status||e.status>=500||e.status===429);
+function showForm(){calm();gate.hidden=false;af.hidden=false;$('#aToggle').hidden=false;$('#aForgot').hidden=mode!=='in';$('#aOut').hidden=true;
  $('#aSubmit').textContent=mode==='in'?'Sign in':mode==='up'?'Create my password':'Save new password';
  $('#aToggle').textContent=mode==='in'?'First time here? Create your password':'Have a password? Sign in';
  $('#aEmail').hidden=mode==='reset';$('#aEmail').required=mode!=='reset';$('#aPass').autocomplete=mode==='in'?'current-password':'new-password'}
 $('#aToggle').addEventListener('click',()=>{mode=mode==='in'?'up':'in';msg('');showForm()});
 $('#aForgot').addEventListener('click',async()=>{const em=$('#aEmail').value.trim();if(!em){msg('Type your email first, then tap Forgot password.',true);return}
  const{error}=await sb.auth.resetPasswordForEmail(em,{redirectTo:location.origin+location.pathname});msg(error?'Couldn’t send the reset email. Try again in a minute.':'Check your email for a reset link. Open it on this phone.',!!error)});
-$('#aOut').addEventListener('click',async()=>{await sb.auth.signOut();sessionUser=null;mode='in';msg('');$('#gateSub').textContent='Open Brown HQ from your private family link and it opens without a password.';showForm()});
+$('#aOut').addEventListener('click',async()=>{await forget();sessionUser=null;mode='in';msg('');$('#gateSub').textContent='Open Brown HQ from your private family link and it opens without a password.';showForm()});
 af.addEventListener('submit',async e=>{e.preventDefault();const em=$('#aEmail').value.trim(),pw=$('#aPass').value;$('#aSubmit').disabled=true;msg('One moment…');
  try{
   if(mode==='reset'){const{error}=await sb.auth.updateUser({password:pw});if(error)throw error;mode='in';const{data}=await sb.auth.getSession();await enter(data.session);return}
@@ -1053,20 +1079,25 @@ af.addEventListener('submit',async e=>{e.preventDefault();const em=$('#aEmail').
  }catch(err){const t=String(err&&err.message||'');
   msg(/invalid login/i.test(t)?'That email and password don’t match. Try again, or tap Forgot password.':/not confirmed/i.test(t)?'Tap the confirmation link in your email first, then sign in.':/already registered/i.test(t)?'That email already has a password. Tap "Have a password? Sign in".':/password/i.test(t)?'Use at least 8 characters for the password.':'Couldn’t sign in. Check your connection and try again.',true)}
  finally{$('#aSubmit').disabled=false}});
-async function enter(session){if(!session){showForm();msg('');return}
- sessionUser=session.user;const{data:ok,error}=await sb.rpc('is_member');
- if(error||!ok){af.hidden=true;$('#aToggle').hidden=true;$('#aForgot').hidden=true;$('#aOut').hidden=false;
+async function enter(session){if(!session){dropCopy();copyAt=0;showForm();msg('');return}
+ sessionUser=session.user;const{data:ok,error}=await sb.rpc('is_member');if(error)throw error;
+ if(!ok){calm();dropCopy();copyAt=0;gate.hidden=false;af.hidden=true;$('#aToggle').hidden=true;$('#aForgot').hidden=true;$('#aOut').hidden=false;
   $('#gateSub').textContent='Signed in as '+(session.user.email||'');msg('This email hasn’t been given access yet. Ask Raeven to add it under Family access.',true);return}
- if(entered){gate.hidden=true;return}entered=true;
- try{await loadAll()}catch(e){toast('Couldn’t load your data. Pull down to refresh.')}
+ if(entered){gate.hidden=true;return}
+ await loadAll();entered=true;calm();
  subscribe();startRealtime();setChip(false);loadMembers();gate.hidden=true}
 sb.auth.onAuthStateChange((ev,session)=>{if(ev==='PASSWORD_RECOVERY'){mode='reset';gate.hidden=false;$('#gateSub').textContent='Choose a new password.';showForm();msg('')}});
 const FAMILY_EMAIL='home@brownfamily.invalid';
 const homeKey=(()=>{let k=null;try{k=new URLSearchParams(location.search).get('k')}catch(e){}try{if(k)localStorage.setItem('brown-hq-k',k);else k=localStorage.getItem('brown-hq-k')}catch(e){}return k})();
-(async()=>{try{let{data}=await sb.auth.getSession();if(location.hash.includes('type=recovery'))return;
- if(!data.session&&homeKey){msg('Opening…');const r=await sb.auth.signInWithPassword({email:FAMILY_EMAIL,password:homeKey});
-  if(r.error){showForm();msg('This home-screen link no longer works. Sign in below, or ask Raeven for a new link.',true);return}data=r.data}
- await enter(data.session)}catch(e){showForm();msg('Couldn’t reach the family database. Check your connection.',true)}})();
+(async()=>{const recovering=location.hash.includes('type=recovery');
+ try{let known=!!homeKey;try{known=known||!!localStorage.getItem('brown-hq-auth')}catch(e){}
+  if(known&&!recovering){const c=useCopy();if(c){copyAt=c.at;subscribe();$('#sync').textContent='Saved lists · connecting';gate.hidden=true}}
+  if(!recovering)slowT=setTimeout(slow,10000);
+  let{data,error}=await sb.auth.getSession();if(recovering)return;
+  if(!data.session&&error&&down(error))throw error;
+  if(!data.session&&homeKey){msg('Opening…');const r=await sb.auth.signInWithPassword({email:FAMILY_EMAIL,password:homeKey});
+   if(r.error){if(down(r.error))throw r.error;dropCopy();copyAt=0;showForm();msg('This home-screen link no longer works. Sign in below, or ask Raeven for a new link.',true);return}data=r.data}
+  await enter(data.session)}catch(e){slow()}})();
 })();
 </script>
 </body>
