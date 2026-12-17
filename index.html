@@ -217,7 +217,6 @@ details.fold[open]>summary{margin-bottom:16px}
       <button class="btn primary" type="submit" id="aSubmit">Sign in</button>
     </form>
     <p class="msg" id="aMsg" aria-live="polite">Loading…</p>
-    <button class="alt" id="aEmailBtn" type="button" hidden>Sign in with email instead</button>
     <button class="alt" id="aToggle" type="button" hidden>First time here? Create your password</button>
     <button class="alt" id="aForgot" type="button" hidden>Forgot password?</button>
     <button class="btn primary" id="aRetry" type="button" hidden>Try again</button>
@@ -1065,9 +1064,10 @@ function slow(){clearTimeout(slowT);if(fresh||!af.hidden)return;
  else{msg('The family database isn’t answering. Check your Wi-Fi, then try again.',true);$('#aRetry').hidden=false}}
 ['#aRetry','#slowRetry'].forEach(q=>$(q).addEventListener('click',()=>location.reload()));
 const down=e=>!!e&&(e.name==='AuthRetryableFetchError'||!e.status||e.status>=500||e.status===429);
-function showCover(){calm();gate.hidden=false;af.hidden=true;['#aToggle','#aForgot','#aOut'].forEach(q=>$(q).hidden=true);$('#aEmailBtn').hidden=false}
-$('#aEmailBtn').addEventListener('click',()=>{msg('');showForm();$('#aEmail').focus()});
-function showForm(){calm();gate.hidden=false;$('#aEmailBtn').hidden=true;af.hidden=false;$('#aToggle').hidden=false;$('#aForgot').hidden=mode!=='in';$('#aOut').hidden=true;
+/* No login on the cover. Email sign-in is a backup, opened only by adding #email to the address. */
+function showCover(){if(location.hash==='#email'){showForm();return}calm();gate.hidden=false;af.hidden=true;['#aToggle','#aForgot','#aOut'].forEach(q=>$(q).hidden=true)}
+addEventListener('hashchange',()=>{if(location.hash==='#email'&&!gate.hidden){msg('');showForm()}});
+function showForm(){calm();gate.hidden=false;af.hidden=false;$('#aToggle').hidden=false;$('#aForgot').hidden=mode!=='in';$('#aOut').hidden=true;
  $('#aSubmit').textContent=mode==='in'?'Sign in':mode==='up'?'Create my password':'Save new password';
  $('#aToggle').textContent=mode==='in'?'First time here? Create your password':'Have a password? Sign in';
  $('#aEmail').hidden=mode==='reset';$('#aEmail').required=mode!=='reset';$('#aPass').autocomplete=mode==='in'?'current-password':'new-password'}
@@ -1101,7 +1101,7 @@ const homeKey=(()=>{let k=null;try{k=new URLSearchParams(location.search).get('k
   let{data,error}=await sb.auth.getSession();if(recovering)return;
   if(!data.session&&error&&down(error))throw error;
   if(!data.session&&homeKey){msg('Opening…');const r=await sb.auth.signInWithPassword({email:FAMILY_EMAIL,password:homeKey});
-   if(r.error){if(down(r.error))throw r.error;dropCopy();copyAt=0;showCover();msg('This home-screen link no longer works. Open the newest family link, or sign in with email.',true);return}data=r.data}
+   if(r.error){if(down(r.error))throw r.error;dropCopy();copyAt=0;showCover();msg('This home-screen link no longer works. Open the newest family link.',true);return}data=r.data}
   await enter(data.session)}catch(e){slow()}})();
 })();
 </script>
