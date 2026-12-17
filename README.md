@@ -1,6 +1,6 @@
 # Brown Family HQ
 
-The Brown family's life dashboard: money and bills, wealth, business ventures, goals and habits, and appointments.
+The Brown family's life dashboard: a leather folder of daily tasks for each person, meals, groceries, weekly action steps, money and bills, wealth, business ventures, jobs, goals and habits, and appointments.
 
 - Live app: https://raevenbrown.github.io/brown-family-hq/
 - Add it to an iPhone home screen from Safari (Share → Add to Home Screen) to get the CRB icon.
