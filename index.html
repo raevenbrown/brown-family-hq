@@ -1064,9 +1064,8 @@ function slow(){clearTimeout(slowT);if(fresh||!af.hidden)return;
  else{msg('The family database isn’t answering. Check your Wi-Fi, then try again.',true);$('#aRetry').hidden=false}}
 ['#aRetry','#slowRetry'].forEach(q=>$(q).addEventListener('click',()=>location.reload()));
 const down=e=>!!e&&(e.name==='AuthRetryableFetchError'||!e.status||e.status>=500||e.status===429);
-/* No login on the cover. Email sign-in is a backup, opened only by adding #email to the address. */
-function showCover(){if(location.hash==='#email'){showForm();return}calm();gate.hidden=false;af.hidden=true;['#aToggle','#aForgot','#aOut'].forEach(q=>$(q).hidden=true)}
-addEventListener('hashchange',()=>{if(location.hash==='#email'&&!gate.hidden){msg('');showForm()}});
+/* No login on the cover. The private family link is the way in. */
+function showCover(){calm();gate.hidden=false;af.hidden=true;['#aToggle','#aForgot','#aOut'].forEach(q=>$(q).hidden=true)}
 function showForm(){calm();gate.hidden=false;af.hidden=false;$('#aToggle').hidden=false;$('#aForgot').hidden=mode!=='in';$('#aOut').hidden=true;
  $('#aSubmit').textContent=mode==='in'?'Sign in':mode==='up'?'Create my password':'Save new password';
  $('#aToggle').textContent=mode==='in'?'First time here? Create your password':'Have a password? Sign in';
